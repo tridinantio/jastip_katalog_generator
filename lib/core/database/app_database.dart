@@ -95,13 +95,14 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
       await _createShoppingRequestsTable();
+      await _createJastipTables();
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) await _createShoppingRequestsTable();
@@ -126,6 +127,14 @@ class AppDatabase extends _$AppDatabase {
           'ALTER TABLE products ADD COLUMN location_label TEXT',
         );
       }
+      if (from < 6) {
+        await _createJastipTables();
+        await customStatement(
+          '''INSERT OR IGNORE INTO trip_buyers (trip_id, name)
+          SELECT trip_id, TRIM(buyer_name) FROM shopping_requests
+          WHERE TRIM(buyer_name) <> '' ''',
+        );
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -146,4 +155,31 @@ class AppDatabase extends _$AppDatabase {
       updated_at TEXT NOT NULL
     )
   ''');
+
+  Future<void> _createJastipTables() async {
+    await customStatement('''CREATE TABLE IF NOT EXISTS trip_buyers (
+      trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+      name TEXT NOT NULL COLLATE NOCASE,
+      PRIMARY KEY (trip_id, name)
+    )''');
+    await customStatement('''CREATE TABLE IF NOT EXISTS jastip_reports (
+      id TEXT NOT NULL PRIMARY KEY,
+      trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+      ended_at TEXT NOT NULL,
+      snapshot TEXT NOT NULL
+    )''');
+    await customStatement('''CREATE TABLE IF NOT EXISTS jastip_sessions (
+      trip_id TEXT NOT NULL PRIMARY KEY REFERENCES trips(id) ON DELETE CASCADE,
+      token TEXT NOT NULL
+    )''');
+    for (final operation in ['INSERT', 'UPDATE OF buyer_name']) {
+      final suffix = operation.startsWith('INSERT') ? 'insert' : 'update';
+      await customStatement('''CREATE TRIGGER IF NOT EXISTS buyer_after_$suffix
+        AFTER $operation ON shopping_requests
+        WHEN TRIM(NEW.buyer_name) <> '' BEGIN
+          INSERT OR IGNORE INTO trip_buyers (trip_id, name)
+          VALUES (NEW.trip_id, TRIM(NEW.buyer_name));
+        END''');
+    }
+  }
 }

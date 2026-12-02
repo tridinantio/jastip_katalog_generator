@@ -404,7 +404,7 @@ class _SettingsContentState extends State<SettingsContent> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hapus trip?'),
         content: Text(
-          '“${trip.name}” beserta seluruh produk, foto, dan gambar katalog di dalamnya akan dihapus permanen.',
+          '“${trip.name}” beserta produk, foto, titipan, nama pembeli, dan seluruh laporan jastip di dalamnya akan dihapus permanen.',
         ),
         actions: [
           TextButton(
@@ -483,6 +483,21 @@ class _ChangelogSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
+              const _ChangelogEntry(
+                version: 'Pembaruan',
+                date: '02 Desember 2026',
+                changes: [
+                  'Pembuatan trip, produk, dan gambar katalog lebih andal saat dilakukan berdekatan.',
+                  'Backup dibuat secara konsisten dan impor checklist dibatalkan seluruhnya jika terjadi kesalahan.',
+                  'Tampilan titipan diperbarui setelah restore backup, dan laporan yang gagal disimpan tidak menghapus titipan.',
+                  'Tombol riwayat dan Akhiri jastip kini tersusun lebih rapi pada layar ponsel.',
+                  'Ekspor trip kini menyertakan daftar pembeli tersimpan dan riwayat jastip yang telah diakhiri.',
+                  'Checklist Excel dari periode aktif dapat diimpor kembali setelah jastip sebelumnya diakhiri.',
+                  'Akhiri jastip dengan konfirmasi untuk menyimpan laporan dan membersihkan titipan aktif, tanpa menghapus produk, pengaturan trip, atau nama pembeli.',
+                  'Lihat kembali laporan jastip yang telah diakhiri dan simpan laporan serta nama pembeli dalam backup.',
+                  'Checklist Excel dari periode jastip sebelumnya tidak dapat diterapkan pada periode baru.',
+                ],
+              ),
               const _ChangelogEntry(
                 version: 'Versi 1.0.0',
                 date: '27 September 2026',
@@ -731,7 +746,7 @@ class _TripExportCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Buat Excel dengan ringkasan, produk, foto thumbnail, dan daftar pembeli.',
+                  'Buat Excel berisi ringkasan, produk, pembeli, dan riwayat jastip.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 14),

@@ -39,10 +39,11 @@ class AppDependencies {
     required this.shoppingRepository,
     required this.shoppingChecklistWorkbookService,
     required this.backupRestoreService,
+    this.shoppingLocalDataSource,
   });
 
-  factory AppDependencies.create() {
-    final database = AppDatabase();
+  factory AppDependencies.create({AppDatabase? database}) {
+    database ??= AppDatabase();
     final tripLocal = TripLocalDataSource(database);
     final productLocal = ProductLocalDataSource(database);
     final shoppingLocal = ShoppingLocalDataSource(database);
@@ -63,13 +64,15 @@ class AppDependencies {
         const SharePlusTripExportFileSharer(),
       ),
       shoppingRepository: ShoppingRepositoryImpl(shoppingLocal),
-      shoppingChecklistWorkbookService:
-          const ShoppingChecklistWorkbookServiceImpl(
-            SharePlusShoppingChecklistFileSharer(),
-          ),
+      shoppingLocalDataSource: shoppingLocal,
+      shoppingChecklistWorkbookService: ShoppingChecklistWorkbookServiceImpl(
+        const SharePlusShoppingChecklistFileSharer(),
+        database,
+      ),
       backupRestoreService: BackupRestoreServiceImpl(
         database,
         const SharePlusBackupFileSharer(),
+        onRestored: shoppingLocal.refreshAfterRestore,
       ),
     );
   }
@@ -85,4 +88,5 @@ class AppDependencies {
   final ShoppingRepository shoppingRepository;
   final ShoppingChecklistWorkbookService shoppingChecklistWorkbookService;
   final BackupRestoreService backupRestoreService;
+  final ShoppingLocalDataSource? shoppingLocalDataSource;
 }

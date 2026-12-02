@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -12,13 +14,16 @@ class TripRepositoryImpl implements TripRepository {
   const TripRepositoryImpl(this._localDataSource);
 
   final TripLocalDataSource _localDataSource;
+  static final _random = Random.secure();
+  static String _newId(DateTime now) =>
+      '${now.microsecondsSinceEpoch}_${_random.nextInt(0x7fffffff)}_${_random.nextInt(0x7fffffff)}';
 
   @override
   Future<Trip> ensureDefaultTrip() async {
     final existing = await _localDataSource.getActiveTripOrNull();
     if (existing != null) return _mapTrip(existing);
     final now = DateTime.now();
-    final id = now.microsecondsSinceEpoch.toString();
+    final id = _newId(now);
     await _localDataSource.insertTrip(
       TripsCompanion.insert(
         id: id,
@@ -58,7 +63,7 @@ class TripRepositoryImpl implements TripRepository {
   @override
   Future<Trip> createTrip(NewTrip trip) async {
     final now = DateTime.now();
-    final id = now.microsecondsSinceEpoch.toString();
+    final id = _newId(now);
     await _localDataSource.insertAndActivateTrip(
       TripsCompanion.insert(
         id: id,

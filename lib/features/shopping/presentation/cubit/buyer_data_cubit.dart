@@ -84,6 +84,8 @@ class BuyerDataCubit extends Cubit<BuyerDataState> {
   StreamSubscription<List<ShoppingRequest>>? _requestsSubscription;
   List<ProductSummary> _products = const [];
   List<ShoppingRequest> _requests = const [];
+  List<String> _buyerNames = const [];
+  int _buyerLoad = 0;
   String? _tripId;
 
   Future<void> watchTrip(String tripId) async {
@@ -91,6 +93,7 @@ class BuyerDataCubit extends Cubit<BuyerDataState> {
     _tripId = tripId;
     _products = const [];
     _requests = const [];
+    _buyerNames = const [];
     emit(
       state.copyWith(
         status: BuyerDataStatus.loading,
@@ -120,6 +123,7 @@ class BuyerDataCubit extends Cubit<BuyerDataState> {
             if (_tripId != watchedTripId) return;
             _requests = requests;
             _emitBuyers();
+            _loadBuyerNames(watchedTripId);
           },
           onError: (Object error) {
             if (_tripId == watchedTripId) _handleError(error);
@@ -130,6 +134,12 @@ class BuyerDataCubit extends Cubit<BuyerDataState> {
   void _emitBuyers() {
     final productsById = {for (final product in _products) product.id: product};
     final groups = <String, _BuyerGroupBuilder>{};
+    for (final name in _buyerNames) {
+      final key = name.trim().toLowerCase();
+      if (key.isNotEmpty) {
+        groups.putIfAbsent(key, () => _BuyerGroupBuilder(name.trim()));
+      }
+    }
     for (final request in _requests) {
       final normalizedName = request.buyerName.trim().toLowerCase();
       if (normalizedName.isEmpty) continue;
@@ -165,6 +175,18 @@ class BuyerDataCubit extends Cubit<BuyerDataState> {
         clearMessage: true,
       ),
     );
+  }
+
+  Future<void> _loadBuyerNames(String tripId) async {
+    final load = ++_buyerLoad;
+    try {
+      final names = await _shoppingRepository.getBuyerNames(tripId);
+      if (isClosed || _tripId != tripId || load != _buyerLoad) return;
+      _buyerNames = names;
+      _emitBuyers();
+    } catch (error) {
+      if (!isClosed && _tripId == tripId) _handleError(error);
+    }
   }
 
   void _handleError(Object error) => emit(

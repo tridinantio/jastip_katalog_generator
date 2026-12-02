@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 
 import '../../../../core/database/app_database.dart';
@@ -10,6 +12,9 @@ class ProductRepositoryImpl implements ProductRepository {
   const ProductRepositoryImpl(this._localDataSource);
 
   final ProductLocalDataSource _localDataSource;
+  static final _random = Random.secure();
+  static String _newId(DateTime now) =>
+      '${now.microsecondsSinceEpoch}_${_random.nextInt(0x7fffffff)}_${_random.nextInt(0x7fffffff)}';
 
   @override
   Stream<List<ProductSummary>> watchProducts(
@@ -41,7 +46,7 @@ class ProductRepositoryImpl implements ProductRepository {
   @override
   Future<String> createProduct(NewProduct product) async {
     final now = DateTime.now();
-    final id = now.microsecondsSinceEpoch.toString();
+    final id = _newId(now);
     await _localDataSource.insertProduct(
       ProductsCompanion.insert(
         id: id,
@@ -146,7 +151,7 @@ class ProductRepositoryImpl implements ProductRepository {
     final now = DateTime.now();
     await _localDataSource.insertGeneratedAsset(
       GeneratedAssetsCompanion.insert(
-        id: now.microsecondsSinceEpoch.toString(),
+        id: _newId(now),
         productId: productId,
         pngBytes: pngBytes,
         backgroundColor: backgroundColor,

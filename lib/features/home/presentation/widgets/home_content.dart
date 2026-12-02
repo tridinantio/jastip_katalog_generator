@@ -14,6 +14,8 @@ import '../../../shopping/domain/entities/shopping_checklist.dart';
 import '../../../shopping/domain/services/shopping_checklist_workbook_service.dart';
 import '../../../shopping/domain/use_cases/build_shopping_checklist.dart';
 import '../../../shopping/presentation/cubit/shopping_summary_cubit.dart';
+import '../../../shopping/data/data_sources/shopping_local_data_source.dart';
+import '../../../shopping/presentation/pages/jastip_history_page.dart';
 import '../../../product/presentation/pages/product_form_page.dart';
 import '../../../trip/domain/entities/trip.dart';
 import '../../../trip/presentation/cubit/active_trip_cubit.dart';
@@ -68,8 +70,7 @@ class HomeContent extends StatelessWidget {
                     child: Center(child: CircularProgressIndicator()),
                   )
                 else if (productState.products.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
+                  SliverToBoxAdapter(
                     child: _EmptyProducts(hasRate: trip.hasRate),
                   )
                 else
@@ -211,6 +212,7 @@ class _ShoppingSummaryCardState extends State<_ShoppingSummaryCard> {
         state.status == ShoppingSummaryStatus.loading ||
         state.status == ShoppingSummaryStatus.initial;
     return Card(
+      semanticContainer: false,
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -354,6 +356,52 @@ class _ShoppingSummaryCardState extends State<_ShoppingSummaryCard> {
                 },
               ),
             ],
+            const SizedBox(height: 16),
+            const Divider(),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final history = OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => JastipHistoryPage(
+                        trip: widget.trip,
+                        source: context.read<ShoppingLocalDataSource>(),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.history),
+                  label: const Text('Riwayat jastip'),
+                );
+                final end = OutlinedButton.icon(
+                  onPressed:
+                      _isProcessing ||
+                          isLoading ||
+                          summary.isEmpty ||
+                          state.status == ShoppingSummaryStatus.failure
+                      ? null
+                      : _confirmEnd,
+                  icon: const Icon(Icons.flag_outlined),
+                  label: const Text('Akhiri jastip'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                );
+                if (constraints.maxWidth >= 400 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 17) {
+                  return Row(
+                    children: [
+                      Expanded(child: history),
+                      const SizedBox(width: 8),
+                      Expanded(child: end),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [history, const SizedBox(height: 8), end],
+                );
+              },
+            ),
             if (state.status == ShoppingSummaryStatus.failure &&
                 state.message != null) ...[
               const SizedBox(height: 10),
@@ -374,6 +422,50 @@ class _ShoppingSummaryCardState extends State<_ShoppingSummaryCard> {
     );
   }
 
+  Future<void> _confirmEnd() async {
+    if (_isProcessing) return;
+    final summary = widget.state.summary;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Akhiri jastip?'),
+        content: Text(
+          '${widget.trip.name} memiliki ${summary.requestCount} titipan (${summary.totalQuantity} pcs); ${summary.remainingQuantity} pcs belum terbeli.\n\nRiwayat disimpan sebagai laporan dan titipan aktif dibersihkan. Produk, pengaturan trip, dan nama pembeli tetap tersimpan. Anda dapat membuat backup di Pengaturan sebelum melanjutkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Akhiri jastip'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isProcessing = true);
+    try {
+      await context.read<ShoppingLocalDataSource>().endJastip(widget.trip.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Jastip diakhiri dan laporan tersimpan.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Jastip gagal diakhiri: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Future<void> _importChecklist() async {
     if (_isProcessing) return;
     setState(() => _isProcessing = true);
@@ -382,14 +474,11 @@ class _ShoppingSummaryCardState extends State<_ShoppingSummaryCard> {
           .read<ShoppingChecklistWorkbookService>()
           .importChecklist(widget.trip.id);
       if (!mounted || result.wasCancelled) return;
-      final repository = context.read<ShoppingRepository>();
-      for (final update in result.updates) {
-        await repository.setPurchasedForProduct(
-          widget.trip.id,
-          update.productId,
-          update.isPurchased,
-        );
-      }
+      await context.read<ShoppingLocalDataSource>().applyChecklist(
+        widget.trip.id,
+        result.updates,
+        result.sessionToken,
+      );
       if (!mounted) return;
       final message = result.updates.isEmpty
           ? 'Tidak ada perubahan checklist untuk diperbarui.'

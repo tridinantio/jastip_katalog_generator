@@ -8,13 +8,16 @@ import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:xml/xml.dart';
+import 'package:drift/drift.dart' show Variable;
+
+import '../../../../core/database/app_database.dart';
 
 import '../../domain/entities/shopping_checklist.dart';
 import '../../domain/services/shopping_checklist_workbook_service.dart';
 
 class ShoppingChecklistWorkbookServiceImpl
     implements ShoppingChecklistWorkbookService {
-  const ShoppingChecklistWorkbookServiceImpl(this._sharer);
+  const ShoppingChecklistWorkbookServiceImpl(this._sharer, [this._database]);
 
   static const _listSheetName = 'Daftar Belanja';
   static const _syncSheetName = 'Sinkronisasi';
@@ -22,6 +25,19 @@ class ShoppingChecklistWorkbookServiceImpl
   static const _workbookTitle = 'DAFTAR BELANJA JASTIP';
 
   final ShoppingChecklistFileSharer _sharer;
+  final AppDatabase? _database;
+
+  Future<String> _sessionToken(String tripId) async {
+    final database = _database;
+    if (database == null) return '';
+    final row = await database
+        .customSelect(
+          'SELECT token FROM jastip_sessions WHERE trip_id = ?',
+          variables: [Variable<String>(tripId)],
+        )
+        .getSingleOrNull();
+    return row?.read<String>('token') ?? '';
+  }
 
   @override
   Future<void> export(ShoppingChecklist checklist) async {
@@ -30,7 +46,11 @@ class ShoppingChecklistWorkbookServiceImpl
     final listSheet = workbook[_listSheetName];
     final syncSheet = workbook[_syncSheetName];
     _writeListSheet(listSheet, checklist);
-    _writeSyncSheet(syncSheet, checklist);
+    _writeSyncSheet(
+      syncSheet,
+      checklist,
+      await _sessionToken(checklist.tripId),
+    );
 
     final encoded = workbook.encode();
     if (encoded == null || encoded.isEmpty) {
@@ -56,10 +76,18 @@ class ShoppingChecklistWorkbookServiceImpl
     if (bytes.isEmpty) {
       throw const FormatException('File Excel tidak dapat dibaca.');
     }
-    return parseImport(Uint8List.fromList(bytes), tripId);
+    return parseImport(
+      Uint8List.fromList(bytes),
+      tripId,
+      sessionToken: await _sessionToken(tripId),
+    );
   }
 
-  ShoppingChecklistImportResult parseImport(Uint8List bytes, String tripId) {
+  ShoppingChecklistImportResult parseImport(
+    Uint8List bytes,
+    String tripId, {
+    String sessionToken = '',
+  }) {
     final workbook = Excel.decodeBytes(bytes);
     final listSheet = workbook.tables[_listSheetName];
     final syncSheet = workbook.tables[_syncSheetName];
@@ -73,6 +101,11 @@ class ShoppingChecklistWorkbookServiceImpl
     }
     if (_cellText(syncSheet, 1, 1) != tripId) {
       throw const FormatException('Daftar belanja ini berasal dari trip lain.');
+    }
+    if (_cellText(syncSheet, 2, 1) != sessionToken) {
+      throw const FormatException(
+        'Daftar belanja ini berasal dari periode jastip lain.',
+      );
     }
 
     final updates = <ShoppingChecklistUpdate>[];
@@ -90,7 +123,11 @@ class ShoppingChecklistWorkbookServiceImpl
         ),
       );
     }
-    return ShoppingChecklistImportResult(wasCancelled: false, updates: updates);
+    return ShoppingChecklistImportResult(
+      wasCancelled: false,
+      updates: updates,
+      sessionToken: sessionToken,
+    );
   }
 
   void _writeListSheet(Sheet sheet, ShoppingChecklist checklist) {
@@ -136,10 +173,16 @@ class ShoppingChecklistWorkbookServiceImpl
     sheet.setColumnWidth(3, 18);
   }
 
-  void _writeSyncSheet(Sheet sheet, ShoppingChecklist checklist) {
+  void _writeSyncSheet(
+    Sheet sheet,
+    ShoppingChecklist checklist,
+    String sessionToken,
+  ) {
     _put(sheet, 0, 0, TextCellValue('DATA SINKRONISASI'), style: _titleStyle);
     _put(sheet, 0, 1, TextCellValue('ID Trip'), style: _headerStyle);
     _put(sheet, 1, 1, TextCellValue(checklist.tripId));
+    _put(sheet, 0, 2, TextCellValue('Periode'));
+    _put(sheet, 1, 2, TextCellValue(sessionToken));
     _put(sheet, 0, 4, TextCellValue('ID Produk'), style: _headerStyle);
     _put(sheet, 1, 4, TextCellValue('Status awal'), style: _headerStyle);
     for (var index = 0; index < checklist.items.length; index++) {

@@ -9,27 +9,53 @@ import '../../domain/entities/backup.dart';
 import '../../domain/services/backup_restore_service.dart';
 
 class BackupRestoreServiceImpl implements BackupRestoreService {
-  BackupRestoreServiceImpl(this._database, this._sharer);
+  BackupRestoreServiceImpl(this._database, this._sharer, {this.onRestored});
 
-  static const _formatVersion = 1;
+  static const _formatVersion = 2;
   static const _manifestPath = 'manifest.json';
   static const _dataPath = 'data.json';
 
   final AppDatabase _database;
   final BackupFileSharer _sharer;
+  final void Function()? onRestored;
 
   @override
   Future<BackupResult> createAndShare() async {
     final createdAt = DateTime.now().toUtc();
-    final trips = await _database.select(_database.trips).get();
-    final products = await _database.select(_database.products).get();
-    final generatedAssets = await _database
-        .select(_database.generatedAssets)
-        .get();
-    final exchangeRates = await _database
-        .select(_database.exchangeRateCaches)
-        .get();
-    final requests = await _loadShoppingRequests();
+    final snapshot = await _database.transaction(
+      () async => (
+        trips: await _database.select(_database.trips).get(),
+        products: await _database.select(_database.products).get(),
+        generatedAssets: await _database
+            .select(_database.generatedAssets)
+            .get(),
+        exchangeRates: await _database
+            .select(_database.exchangeRateCaches)
+            .get(),
+        requests: await _loadShoppingRequests(),
+        buyers: await _database
+            .customSelect('SELECT trip_id, name FROM trip_buyers')
+            .get(),
+        reports: await _database
+            .customSelect(
+              'SELECT id, trip_id, ended_at, snapshot FROM jastip_reports',
+            )
+            .get(),
+        sessions: await _database
+            .customSelect('SELECT trip_id, token FROM jastip_sessions')
+            .get(),
+      ),
+    );
+    final (
+      :trips,
+      :products,
+      :generatedAssets,
+      :exchangeRates,
+      :requests,
+      :buyers,
+      :reports,
+      :sessions,
+    ) = snapshot;
     final summary = BackupSummary(
       createdAt: createdAt,
       tripCount: trips.length,
@@ -106,6 +132,32 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
       'products': productData,
       'generatedAssets': assetData,
       'shoppingRequests': requests,
+      'buyers': buyers
+          .map(
+            (r) => {
+              'tripId': r.read<String>('trip_id'),
+              'name': r.read<String>('name'),
+            },
+          )
+          .toList(),
+      'reports': reports
+          .map(
+            (r) => {
+              'id': r.read<String>('id'),
+              'tripId': r.read<String>('trip_id'),
+              'endedAt': r.read<String>('ended_at'),
+              'snapshot': r.read<String>('snapshot'),
+            },
+          )
+          .toList(),
+      'sessions': sessions
+          .map(
+            (r) => {
+              'tripId': r.read<String>('trip_id'),
+              'token': r.read<String>('token'),
+            },
+          )
+          .toList(),
       'exchangeRateCaches': exchangeRates
           .map(
             (rate) => {
@@ -159,6 +211,15 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
   Future<void> restore(BackupCandidate candidate) async {
     final decoded = _decode(candidate.bytes, candidate.fileName);
     final prepared = _prepare(decoded);
+    final buyers = decoded.data.containsKey('buyers')
+        ? _list(decoded.data, 'buyers')
+        : <Map<String, dynamic>>[];
+    final reports = decoded.data.containsKey('reports')
+        ? _list(decoded.data, 'reports')
+        : <Map<String, dynamic>>[];
+    final sessions = decoded.data.containsKey('sessions')
+        ? _list(decoded.data, 'sessions')
+        : <Map<String, dynamic>>[];
     await _database.transaction(() async {
       await _database.customStatement('DELETE FROM generated_assets');
       await _database.customStatement('DELETE FROM shopping_requests');
@@ -171,6 +232,33 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
       }
       for (final product in prepared.products) {
         await _database.into(_database.products).insert(product);
+      }
+      for (final buyer in buyers) {
+        await _database.customStatement(
+          'INSERT OR IGNORE INTO trip_buyers (trip_id, name) VALUES (?, ?)',
+          [_string(buyer, 'tripId'), _string(buyer, 'name')],
+        );
+      }
+      for (final report in reports) {
+        final snapshot = _string(report, 'snapshot');
+        if (jsonDecode(snapshot) is! Map) {
+          throw const FormatException('Laporan backup tidak valid.');
+        }
+        await _database.customStatement(
+          'INSERT INTO jastip_reports (id, trip_id, ended_at, snapshot) VALUES (?, ?, ?, ?)',
+          [
+            _string(report, 'id'),
+            _string(report, 'tripId'),
+            _string(report, 'endedAt'),
+            snapshot,
+          ],
+        );
+      }
+      for (final session in sessions) {
+        await _database.customStatement(
+          'INSERT INTO jastip_sessions (trip_id, token) VALUES (?, ?)',
+          [_string(session, 'tripId'), _string(session, 'token')],
+        );
       }
       for (final request in prepared.requests) {
         await _database.customStatement(
@@ -199,6 +287,7 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
         await _database.into(_database.exchangeRateCaches).insert(rate);
       }
     });
+    onRestored?.call();
   }
 
   Future<List<Map<String, Object?>>> _loadShoppingRequests() async {
@@ -231,7 +320,7 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
       final manifest = _readJsonMap(archive, _manifestPath);
       final data = _readJsonMap(archive, _dataPath);
       if (manifest['format'] != 'jastip-katalog-backup' ||
-          manifest['formatVersion'] != _formatVersion) {
+          ![1, _formatVersion].contains(manifest['formatVersion'])) {
         throw const FormatException('Format backup tidak didukung.');
       }
       final createdAt = _parseDate(manifest['createdAt'], 'createdAt');
@@ -239,6 +328,11 @@ class BackupRestoreServiceImpl implements BackupRestoreService {
       final products = _list(data, 'products');
       final requests = _list(data, 'shoppingRequests');
       final assets = _list(data, 'generatedAssets');
+      if (manifest['formatVersion'] == _formatVersion) {
+        _list(data, 'buyers');
+        _list(data, 'reports');
+        _list(data, 'sessions');
+      }
       final activeCount = trips
           .where((item) => item['isActive'] == true)
           .length;

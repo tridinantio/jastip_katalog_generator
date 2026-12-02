@@ -74,6 +74,15 @@ void main() {
     );
     final bytes = workbook.encode();
 
+    expect(
+      () => service.parseImport(
+        Uint8List.fromList(bytes!),
+        'trip-1',
+        sessionToken: 'periode-baru',
+      ),
+      throwsFormatException,
+    );
+
     final result = service.parseImport(Uint8List.fromList(bytes!), 'trip-1');
 
     expect(result.updates.map((item) => (item.productId, item.isPurchased)), [

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
+
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'dart:ui' as ui;
@@ -10,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jastip_katalog_generator/core/theme/app_theme.dart';
+import 'package:jastip_katalog_generator/core/database/app_database.dart';
 import 'package:jastip_katalog_generator/features/home/presentation/pages/home_page.dart';
 import 'package:jastip_katalog_generator/features/backup/domain/services/backup_restore_service.dart';
 import 'package:jastip_katalog_generator/features/product/domain/entities/product.dart';
@@ -18,6 +21,8 @@ import 'package:jastip_katalog_generator/features/product/domain/services/image_
 import 'package:jastip_katalog_generator/features/product/domain/services/location_services.dart';
 import 'package:jastip_katalog_generator/features/shopping/domain/entities/shopping_request.dart';
 import 'package:jastip_katalog_generator/features/shopping/domain/repositories/shopping_repository.dart';
+import 'package:jastip_katalog_generator/features/shopping/presentation/widgets/buyer_data_content.dart';
+import 'package:jastip_katalog_generator/features/shopping/data/data_sources/shopping_local_data_source.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/entities/trip.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/repositories/trip_repository.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/services/trip_export_service.dart';
@@ -33,6 +38,40 @@ void main() {
         ..addFont(rootBundle.load('assets/fonts/$family.ttf'));
       await loader.load();
     }
+  });
+
+  testWidgets('konfirmasi dapat dibatalkan sebelum laporan disimpan', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixtures = await tester.runAsync(_Fixtures.create);
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await tester.pumpWidget(
+      _app(fixtures!, GlobalKey(), 1, source: ShoppingLocalDataSource(db)),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Akhiri jastip').hitTestable(),
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Akhiri jastip'));
+    await tester.pumpAndSettle();
+    expect(find.text('Akhiri jastip?'), findsOneWidget);
+    expect(find.textContaining('nama pembeli tetap tersimpan'), findsOneWidget);
+    await tester.tap(find.text('Batal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Akhiri jastip?'), findsNothing);
+    expect(
+      await tester.runAsync(
+        () => db.customSelect('SELECT * FROM jastip_reports').get(),
+      ),
+      isEmpty,
+    );
   });
 
   for (final scenario in [
@@ -69,6 +108,16 @@ void main() {
 
         await tab('Pembeli');
         await _snapshot(tester, boundaryKey, '${scenario.name}-buyers');
+        await tester.scrollUntilVisible(
+          find.text('Nadia Putri'),
+          150,
+          scrollable: find
+              .descendant(
+                of: find.byType(BuyerDataContent),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         await tester.tap(find.text('Nadia Putri'));
         await tester.pumpAndSettle();
         expect(find.text('Terbeli'), findsWidgets);
@@ -224,37 +273,42 @@ void main() {
   });
 }
 
-Widget _app(_Fixtures fixtures, GlobalKey key, double scale) =>
-    MultiRepositoryProvider(
-      providers: [
-        RepositoryProvider<TripRepository>.value(value: _Trips(fixtures.trip)),
-        RepositoryProvider<ExchangeRateRepository>.value(value: _Rates()),
-        RepositoryProvider<ProductRepository>.value(
-          value: _Products(fixtures.products),
-        ),
-        RepositoryProvider<ShoppingRepository>.value(
-          value: _Shopping(fixtures.requests),
-        ),
-        RepositoryProvider<ProductImagePicker>.value(value: _Picker()),
-        RepositoryProvider<ProductLocationService>.value(value: _Location()),
-        RepositoryProvider<CatalogExportService>.value(value: _CatalogExport()),
-        RepositoryProvider<TripExportService>.value(value: _TripExport()),
-        RepositoryProvider<BackupRestoreService>.value(value: _Backup()),
-      ],
-      child: RepaintBoundary(
-        key: key,
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.light,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
-          ),
-          home: const HomePage(),
-        ),
+Widget _app(
+  _Fixtures fixtures,
+  GlobalKey key,
+  double scale, {
+  ShoppingLocalDataSource? source,
+}) => MultiRepositoryProvider(
+  providers: [
+    RepositoryProvider<TripRepository>.value(value: _Trips(fixtures.trip)),
+    RepositoryProvider<ExchangeRateRepository>.value(value: _Rates()),
+    RepositoryProvider<ProductRepository>.value(
+      value: _Products(fixtures.products),
+    ),
+    RepositoryProvider<ShoppingRepository>.value(
+      value: _Shopping(fixtures.requests),
+    ),
+    if (source != null) RepositoryProvider.value(value: source),
+    RepositoryProvider<ProductImagePicker>.value(value: _Picker()),
+    RepositoryProvider<ProductLocationService>.value(value: _Location()),
+    RepositoryProvider<CatalogExportService>.value(value: _CatalogExport()),
+    RepositoryProvider<TripExportService>.value(value: _TripExport()),
+    RepositoryProvider<BackupRestoreService>.value(value: _Backup()),
+  ],
+  child: RepaintBoundary(
+    key: key,
+    child: MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
       ),
-    );
+      home: const HomePage(),
+    ),
+  ),
+);
 
 Future<void> _snapshot(WidgetTester tester, GlobalKey key, String name) async {
   await tester.runAsync(() async {
@@ -502,10 +556,8 @@ class _Shopping extends Fake implements ShoppingRepository {
           ),
       });
   @override
-  Future<List<String>> getBuyerNames(String tripId) async => [
-    'Nadia Putri',
-    'Alya Rahma',
-  ];
+  Future<List<String>> getBuyerNames(String tripId) async =>
+      requests.map((request) => request.buyerName).toSet().toList();
 }
 
 class _Picker extends Fake implements ProductImagePicker {}

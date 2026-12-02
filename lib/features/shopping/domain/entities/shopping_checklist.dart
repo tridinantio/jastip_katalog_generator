@@ -50,12 +50,15 @@ class ShoppingChecklistImportResult {
   const ShoppingChecklistImportResult({
     required this.wasCancelled,
     this.updates = const [],
+    this.sessionToken = '',
   });
 
   const ShoppingChecklistImportResult.cancelled()
     : wasCancelled = true,
-      updates = const [];
+      updates = const [],
+      sessionToken = '';
 
   final bool wasCancelled;
   final List<ShoppingChecklistUpdate> updates;
+  final String sessionToken;
 }

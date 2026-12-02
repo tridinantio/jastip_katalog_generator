@@ -1,11 +1,13 @@
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
+import 'package:excel_community/excel_community.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jastip_katalog_generator/core/database/app_database.dart';
 import 'package:jastip_katalog_generator/features/trip/data/services/trip_excel_export_service_impl.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/entities/trip.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/entities/trip_export_file.dart';
 import 'package:jastip_katalog_generator/features/trip/domain/services/trip_export_service.dart';
+import 'package:jastip_katalog_generator/features/shopping/data/data_sources/shopping_local_data_source.dart';
 
 void main() {
   late AppDatabase database;
@@ -103,6 +105,46 @@ void main() {
     expect(sharer.file!.bytes.length, greaterThan(100));
     expect(sharer.file!.bytes.take(2), orderedEquals([0x50, 0x4b]));
   });
+
+  test(
+    'ekspor memuat pembeli dan rincian riwayat setelah jastip diakhiri',
+    () async {
+      await ShoppingLocalDataSource(database).endJastip(trip.id);
+      await TripExcelExportServiceImpl(database, sharer).export(trip);
+      final excel = Excel.decodeBytes(sharer.file!.bytes);
+      final directory = excel['Daftar Pembeli'];
+      final history = excel['Riwayat Jastip'];
+      expect(
+        directory.cell(CellIndex.indexByString('A2')).value.toString(),
+        'Rina',
+      );
+      expect(
+        history.cell(CellIndex.indexByString('D2')).value.toString(),
+        'Rina',
+      );
+      expect(
+        history.cell(CellIndex.indexByString('E2')).value.toString(),
+        'Matcha',
+      );
+      expect(
+        history.cell(CellIndex.indexByString('F2')).value,
+        IntCellValue(2),
+      );
+      expect(
+        history.cell(CellIndex.indexByString('G2')).value.toString(),
+        'Terbeli',
+      );
+      expect(
+        history.cell(CellIndex.indexByString('I2')).value,
+        IntCellValue(130000),
+      );
+      expect(
+        history.cell(CellIndex.indexByString('J2')).value.toString(),
+        'Titip dua',
+      );
+      expect(excel['Pembeli'].maxRows, 1);
+    },
+  );
 }
 
 class _FakeSharer implements TripExportFileSharer {

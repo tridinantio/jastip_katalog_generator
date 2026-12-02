@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:excel_community/excel_community.dart';
 import 'package:intl/intl.dart';
@@ -22,6 +24,18 @@ class TripExcelExportServiceImpl implements TripExportService {
               ..orderBy([(table) => OrderingTerm.asc(table.createdAt)]))
             .get();
     final requests = await _loadRequests(trip.id);
+    final buyers = await _database
+        .customSelect(
+          'SELECT name FROM trip_buyers WHERE trip_id = ? ORDER BY name COLLATE NOCASE',
+          variables: [Variable<String>(trip.id)],
+        )
+        .get();
+    final reports = await _database
+        .customSelect(
+          'SELECT id, ended_at, snapshot FROM jastip_reports WHERE trip_id = ? ORDER BY ended_at DESC',
+          variables: [Variable<String>(trip.id)],
+        )
+        .get();
     final requestsByProduct = <String, List<_ExportRequest>>{};
     for (final request in requests) {
       (requestsByProduct[request.productId] ??= []).add(request);
@@ -36,6 +50,8 @@ class TripExcelExportServiceImpl implements TripExportService {
     _writeSummary(summarySheet, trip, products, requests);
     _writeProducts(productsSheet, trip, products, requestsByProduct);
     _writeBuyers(buyersSheet, products, requests);
+    _writeBuyerDirectory(workbook['Daftar Pembeli'], buyers);
+    _writeHistory(workbook['Riwayat Jastip'], reports);
 
     final bytes = workbook.encode();
     if (bytes == null || bytes.isEmpty) {
@@ -49,6 +65,65 @@ class TripExcelExportServiceImpl implements TripExportService {
     );
     await _sharer.share(file);
     return TripExportResult(fileName: file.fileName);
+  }
+
+  void _writeBuyerDirectory(Sheet sheet, List<QueryRow> buyers) {
+    _writeHeaders(sheet, ['Nama pembeli']);
+    for (var i = 0; i < buyers.length; i++) {
+      _put(sheet, 0, i + 1, TextCellValue(buyers[i].read<String>('name')));
+    }
+    sheet.setColumnWidth(0, 32);
+  }
+
+  void _writeHistory(Sheet sheet, List<QueryRow> reports) {
+    _writeHeaders(sheet, [
+      'ID periode',
+      'Diakhiri pada',
+      'Nama trip',
+      'Pembeli',
+      'Produk',
+      'Jumlah',
+      'Status',
+      'Harga jual/unit (Rp)',
+      'Total (Rp)',
+      'Catatan',
+      'Dibeli pada',
+    ]);
+    var rowIndex = 1;
+    for (final report in reports) {
+      final snapshot = Map<String, dynamic>.from(
+        jsonDecode(report.read<String>('snapshot')) as Map,
+      );
+      final items = (snapshot['items'] as List).cast<Map<String, dynamic>>();
+      for (final item in items) {
+        final quantity = item['quantity'] as int;
+        final price = item['sellingPriceIdr'] as int;
+        final bought = DateTime.tryParse(item['purchasedAt'] as String? ?? '');
+        final values = <CellValue>[
+          TextCellValue(report.read<String>('id')),
+          _dateTimeCell(DateTime.parse(report.read<String>('ended_at'))),
+          TextCellValue(snapshot['tripName'] as String),
+          TextCellValue(item['buyer'] as String),
+          TextCellValue(item['product'] as String),
+          IntCellValue(quantity),
+          TextCellValue(
+            item['purchased'] == true ? 'Terbeli' : 'Belum terbeli',
+          ),
+          IntCellValue(price),
+          IntCellValue(price * quantity),
+          TextCellValue(item['note'] as String),
+          bought == null ? TextCellValue('') : _dateTimeCell(bought),
+        ];
+        for (var column = 0; column < values.length; column++) {
+          _put(sheet, column, rowIndex, values[column]);
+        }
+        rowIndex++;
+      }
+    }
+    const widths = <double>[28, 22, 24, 24, 30, 10, 18, 22, 18, 32, 22];
+    for (var i = 0; i < widths.length; i++) {
+      sheet.setColumnWidth(i, widths[i]);
+    }
   }
 
   Future<List<_ExportRequest>> _loadRequests(String tripId) async {

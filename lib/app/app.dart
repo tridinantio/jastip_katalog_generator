@@ -24,6 +24,10 @@ class JastipApp extends StatelessWidget {
         RepositoryProvider.value(value: dependencies.catalogExportService),
         RepositoryProvider.value(value: dependencies.tripExportService),
         RepositoryProvider.value(value: dependencies.shoppingRepository),
+        if (dependencies.shoppingLocalDataSource != null)
+          RepositoryProvider.value(
+            value: dependencies.shoppingLocalDataSource!,
+          ),
         RepositoryProvider.value(
           value: dependencies.shoppingChecklistWorkbookService,
         ),

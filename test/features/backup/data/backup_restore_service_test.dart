@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +8,7 @@ import 'package:jastip_katalog_generator/core/database/app_database.dart';
 import 'package:jastip_katalog_generator/features/backup/data/services/backup_restore_service_impl.dart';
 import 'package:jastip_katalog_generator/features/backup/domain/entities/backup.dart';
 import 'package:jastip_katalog_generator/features/backup/domain/services/backup_restore_service.dart';
+import 'package:jastip_katalog_generator/features/shopping/data/data_sources/shopping_local_data_source.dart';
 
 void main() {
   late AppDatabase database;
@@ -76,6 +80,96 @@ void main() {
   });
 
   tearDown(() => database.close());
+
+  test(
+    'restore backup laporan rusak dibatalkan tanpa menghapus data',
+    () async {
+      final service = BackupRestoreServiceImpl(database, sharer);
+      final result = await service.createAndShare();
+      final original = ZipDecoder().decodeBytes(sharer.file!.bytes);
+      final broken = Archive();
+      for (final file in original.files) {
+        if (file.name == 'data.json') {
+          final data = jsonDecode(
+            utf8.decode(file.readBytes()!),
+          ) as Map<String, dynamic>;
+          data['reports'] = [
+            {
+              'id': 'invalid',
+              'tripId': 'trip-1',
+              'endedAt': '2026-12-02',
+              'snapshot': 'invalid json',
+            },
+          ];
+          broken.addFile(ArchiveFile.string(file.name, jsonEncode(data)));
+        } else {
+          broken.addFile(ArchiveFile.bytes(file.name, file.readBytes()!));
+        }
+      }
+      final bytes = Uint8List.fromList(ZipEncoder().encode(broken));
+      await expectLater(
+        service.restore(
+          BackupCandidate(
+            fileName: 'broken.jastip',
+            bytes: bytes,
+            summary: result.summary,
+          ),
+        ),
+        throwsFormatException,
+      );
+      expect(await database.select(database.trips).get(), hasLength(1));
+      expect(await database.select(database.products).get(), hasLength(1));
+      expect(await ShoppingLocalDataSource(database).getBuyerNames('trip-1'), [
+        'Rina',
+      ]);
+      expect(
+        await ShoppingLocalDataSource(database)
+            .watchTripRequests('trip-1')
+            .first,
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'backup versi 1 dipulihkan dan nama pembeli dipertahankan setelah diakhiri',
+    () async {
+      final service = BackupRestoreServiceImpl(database, sharer);
+      final result = await service.createAndShare();
+      final original = ZipDecoder().decodeBytes(sharer.file!.bytes);
+      final legacy = Archive();
+      for (final file in original.files) {
+        if (file.name == 'manifest.json' || file.name == 'data.json') {
+          final data = jsonDecode(
+            utf8.decode(file.readBytes()!),
+          ) as Map<String, dynamic>;
+          if (file.name == 'manifest.json') {
+            data['formatVersion'] = 1;
+          } else {
+            data.remove('buyers');
+            data.remove('reports');
+            data.remove('sessions');
+          }
+          legacy.addFile(ArchiveFile.string(file.name, jsonEncode(data)));
+        } else {
+          legacy.addFile(ArchiveFile.bytes(file.name, file.readBytes()!));
+        }
+      }
+      final bytes = Uint8List.fromList(ZipEncoder().encode(legacy));
+      await service.restore(
+        BackupCandidate(
+          fileName: 'v1.jastip',
+          bytes: bytes,
+          summary: result.summary,
+        ),
+      );
+      final shopping = ShoppingLocalDataSource(database);
+      expect(await shopping.getBuyerNames('trip-1'), ['Rina']);
+      await shopping.endJastip('trip-1');
+      expect(await shopping.getBuyerNames('trip-1'), ['Rina']);
+      expect(await shopping.getReports('trip-1'), hasLength(1));
+    },
+  );
 
   test(
     'backup mengarsipkan data dan restore mengganti database secara utuh',
